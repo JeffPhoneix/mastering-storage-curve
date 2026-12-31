@@ -25,6 +25,7 @@
 namespace curve {
 namespace client {
 
+// 所有子请求共用从零开始的原子计数器，首次取号得到零。
 std::atomic<uint64_t> RequestContext::requestId(0);
 
 }  // namespace client
