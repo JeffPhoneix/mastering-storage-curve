@@ -36,11 +36,16 @@
 
 namespace curve {
 namespace client {
+// 单块请求借助元数据缓存定位目标块所属的复制组。
 class MetaCache;
+// 快照客户端通过该管理器向指定块发起快照查询、读取和克隆恢复。
 class IOManager4Chunk : public IOManager {
  public:
+    // 构造后仍需初始化缓存和调度器，才能提交块请求。
     IOManager4Chunk();
+    // 默认析构不会释放调度器，成功初始化后由快照客户端显式关闭。
     ~IOManager4Chunk() = default;
+    // 借用已初始化的元数据客户端，调度器分配或初始化失败时返回假。
     bool Initialize(IOOption  ioOpt, MDSClient* mdsclient);
 
    /**
@@ -53,6 +58,7 @@ class IOManager4Chunk : public IOManager {
     * @param: scc是异步回调
     * @return：成功返回真实读取长度，失败为-1
     */
+    // 入口固定返回零，调用方须保持缓冲区有效至非空闭包接收读取字节数或负错误码。
     int ReadSnapChunk(const ChunkIDInfo &chunkidinfo,
                      uint64_t seq,
                      uint64_t offset,
@@ -65,6 +71,7 @@ class IOManager4Chunk : public IOManager {
     * @param:chunkidinfo 目标chunk
     * @param: correctedSeq是需要修正的版本号
     */
+    // 同步等待删除或版本修正完成，成功返回零，失败返回负错误码。
     int DeleteSnapChunkOrCorrectSn(const ChunkIDInfo &chunkidinfo,
                                    uint64_t correctedSeq);
    /**
@@ -72,6 +79,7 @@ class IOManager4Chunk : public IOManager {
     * @param:chunkidinfo 目标chunk
     * @param: chunkInfo是快照的详细信息
     */
+    // 同步查询成功后可读取追加到输出对象中的块版本号列表。
     int GetChunkInfo(const ChunkIDInfo &chunkidinfo,
                      ChunkInfoDetail *chunkInfo);
 
@@ -90,6 +98,7 @@ class IOManager4Chunk : public IOManager {
     * @param: scc是异步回调
     * @return 成功返回0， 否则-1
     */
+    // 块大小以字节计，入口返回零，非空闭包另行接收延迟克隆的创建结果。
     int CreateCloneChunk(const std::string &location,
                                 const ChunkIDInfo &chunkidinfo,
                                 uint64_t sn,
@@ -105,6 +114,7 @@ class IOManager4Chunk : public IOManager {
      * @param scc 异步回调
      * @return 成功返回0， 否则-1
      */
+    // 偏移相对块起点且长度以字节计，入口返回零，恢复状态由非空闭包交付。
     int RecoverChunk(const ChunkIDInfo& chunkIdInfo, uint64_t offset,
                      uint64_t len, SnapCloneClosure* scc);
 
@@ -114,15 +124,18 @@ class IOManager4Chunk : public IOManager {
      * HandleAsyncIOResponse负责释放IOTracker
      * @param: 是异步返回的io
      */
+    // 仅接收已执行完用户回调的异步跟踪器，同步跟踪器由调用栈回收。
     void HandleAsyncIOResponse(IOTracker* iotracker) override;
    /**
     * 析构，回收资源
     */
+    // 成功初始化后调用一次以停止并释放调度器，此入口直接使用调度器指针。
     void UnInitialize();
 
    /**
     * 获取metacache，测试代码使用
     */
+    // 快照客户端也借用此缓存写入从元数据服务取得的块映射和复制组信息。
     MetaCache* GetMetaCache() {return &mc_;}
    /**
     * 设置scahuler，测试代码使用
@@ -133,12 +146,15 @@ class IOManager4Chunk : public IOManager {
 
  private:
     // 每个IOManager都有其IO配置，保存在iooption里
+    // 保存本实例的配置副本，其中的拆分参数初始化时还会复制到共享拆分器。
     IOOption ioopt_;
 
     // metacache存储当前snapshot client元数据信息
+    // 快照客户端填充块与复制组映射，调度器和各笔跟踪器共享这份缓存。
     MetaCache  mc_;
 
     // IO最后由schedule模块向chunkserver端分发，scheduler由IOManager创建和释放
+    // 管理器持有调度器，各笔跟踪器只借用它提交请求，关闭时由管理器释放。
     RequestScheduler* scheduler_;
 };
 
