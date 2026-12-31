@@ -42,15 +42,22 @@ namespace client {
  * 一个RequestSender负责管理一个ChunkServer的所有
  * connection，目前一个ChunkServer仅有一个connection
  */
+// 为一个块服务器复用 RPC 通道，副本组领导节点由上层选定。
 class RequestSender {
  public:
+    // 构造时只记录目标身份和地址，发送前还需成功初始化通道。
     RequestSender(ChunkServerID chunkServerId,
                   butil::EndPoint serverEndPoint)
+        // 保存管理器用于索引发送器的块服务器 ID。
         : chunkServerId_(chunkServerId),
+          // 保存查找领导节点时得到的网络地址。
           serverEndPoint_(serverEndPoint),
+          // 先构造空通道，待初始化时绑定目标地址。
           channel_() {}
+    // 发送器析构时由通道成员自行清理，单次请求资源由回调管理。
     virtual ~RequestSender() {}
 
+    // 初始化成功返回零，失败返回负一，管理器只缓存成功的实例。
     int Init(const IOSenderOption& ioSenderOpt);
 
     /**
@@ -62,6 +69,7 @@ class RequestSender {
      * @param sourceInfo 数据源信息
      * @param done:上一层异步回调的closure
      */
+    // 异步读取块内字节区间，普通读不发送版本号，完成后从响应附件取数。
     int ReadChunk(const ChunkIDInfo& idinfo,
                   uint64_t sn,
                   off_t offset,
@@ -81,6 +89,7 @@ class RequestSender {
    * @param sourceInfo 数据源信息
    * @param done:上一层异步回调的closure
    */
+    // 按块内字节范围发送整个数据附件，调用方需保证缓冲区长度与声明长度一致。
     int WriteChunk(const ChunkIDInfo& idinfo,
                    uint64_t fileId,
                    uint64_t epoch,
@@ -99,6 +108,7 @@ class RequestSender {
      * @param length:读的长度
      * @param done:上一层异步回调的closure
      */
+    // 读取指定版本的块快照，数据和错误通过快照读回调返回。
     int ReadChunkSnapshot(const ChunkIDInfo& idinfo,
                           uint64_t sn,
                           off_t offset,
@@ -112,6 +122,7 @@ class RequestSender {
      * @param correctedSn:chunk需要修正的版本号
      * @param done:上一层异步回调的closure
      */
+    // 同一接口携带修正版本，具体删除或修正动作由服务端决定。
     int DeleteChunkSnapshotOrCorrectSn(const ChunkIDInfo& idinfo,
                             uint64_t correctedSn,
                             ClientClosure *done);
@@ -122,6 +133,7 @@ class RequestSender {
      * @param done:上一层异步回调的closure
      * @param retriedTimes:已经重试了几次
      */
+    // 按块标识异步查询版本列表，重试次数由原请求回调维护。
     int GetChunkInfo(const ChunkIDInfo& idinfo,
                      ClientClosure *done);
 
@@ -142,6 +154,7 @@ class RequestSender {
     *
     * @return 错误码
     */
+    // 注意此处版本形参名与实现顺序相反，实际调用在源位置后依次传修正版本和块版本。
     int CreateCloneChunk(const ChunkIDInfo& idinfo,
                   ClientClosure *done,
                   const std::string &location,
@@ -159,6 +172,7 @@ class RequestSender {
     *
     * @return 错误码
     */
+    // 按块内字节偏移及长度请求恢复，最终结果经恢复回调送回。
     int RecoverChunk(const ChunkIDInfo& idinfo,
                      ClientClosure* done, uint64_t offset, uint64_t len);
     /**
@@ -167,26 +181,35 @@ class RequestSender {
      * @param serverEndPoint:Chunk Server
      * @return 0成功，-1失败
      */
+    // 替换目标后复用已有配置重新初始化，失败时节点字段仍保留新值。
     int ResetSender(ChunkServerID chunkServerId,
                     butil::EndPoint serverEndPoint);
 
+    // 供发送器管理器在传输失败后判断是否需要淘汰缓存实例。
     bool IsSocketHealth() {
+       // 通道健康检查返回零才保留该发送器，不能据此判断节点仍是领导者。
        return channel_.CheckHealth() == 0;
     }
 
  private:
+    // 通过原请求的文件指标按操作类型统计本次 RPC 发送尝试。
     void UpdateRpcRPS(ClientClosure* done, OpType type) const;
 
+    // 设置毫秒级超时，并让具体回调接管本次控制器、响应和目标信息。
     void SetRpcStuff(ClientClosure* done, brpc::Controller* cntl,
                      google::protobuf::Message* rpcResponse) const;
 
  private:
     // Rpc stub配置
+    // 保留初始化时的配置副本，提供基础超时及重置通道所需的失败策略。
     IOSenderOption iosenderopt_;
     // ChunkServer 的唯一标识 id
+    // 完成回调用该节点 ID 关联超时状态和发送器缓存项。
     ChunkServerID chunkServerId_;
     // ChunkServer 的地址
+    // 通道初始化和回调记录目标地址时共用这一端点。
     butil::EndPoint serverEndPoint_;
+    // 同一节点的各次调用复用此通道，每次调用另建自己的控制器。
     brpc::Channel channel_; /* TODO(wudemiao): 后期会维护多个 channel */
 };
 
